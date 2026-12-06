@@ -81,7 +81,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=" crossorigin="anonymous"></script>
 <script>
 // Configuração Supabase
 const _URL = 'https://uybgtupjkswtkqisipom.supabase.co';
@@ -121,18 +121,29 @@ async function doLogin() {
 async function redirectUser(user) {
   const { data: profile } = await sb
     .from('profiles')
-    .select('role, tools')
+    .select('role, tools, status')
     .eq('id', user.id)
     .single();
 
-  if (!profile) { window.location.href = 'pmo.html'; return; }
+  if (!profile || profile.status !== 'active') {
+    await sb.auth.signOut();
+    resetBtn();
+    showError('Acesso não liberado ou bloqueado. Fale com o administrador.');
+    return;
+  }
 
   if (profile.role === 'admin') {
     window.location.href = 'admin.html';
     return;
   }
 
-  const tools = profile.tools || ['pmo'];
+  const tools = Array.isArray(profile.tools) ? profile.tools : [];
+  if (!tools.length) {
+    await sb.auth.signOut();
+    resetBtn();
+    showError('Nenhuma ferramenta liberada para sua conta. Fale com o administrador.');
+    return;
+  }
   if (tools.length === 1) {
     const map = { pmo:'pmo.html', dcma:'dcma.html', praticavel:'praticavel.html' };
     window.location.href = map[tools[0]] || 'menu.html';
@@ -142,6 +153,22 @@ async function redirectUser(user) {
     window.location.href = 'menu.html';
   }
 }
+
+function resetBtn() {
+  const btn = document.getElementById('btnLogin');
+  btn.classList.remove('loading');
+  btn.disabled = false;
+}
+
+// Mensagens vindas das ferramentas (?msg=...)
+(function () {
+  const msgs = {
+    acesso_bloqueado: 'Seu acesso está bloqueado ou não foi liberado.',
+    ferramenta_nao_liberada: 'Essa ferramenta não está liberada para sua conta.'
+  };
+  const m = new URLSearchParams(location.search).get('msg');
+  if (m && msgs[m]) showError(msgs[m]);
+})();
 
 function showError(msg) {
   const el = document.getElementById('errorMsg');

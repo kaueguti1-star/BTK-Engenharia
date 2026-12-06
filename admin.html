@@ -135,7 +135,7 @@
     </div>
     <div class="field" id="pwField">
       <label>Senha inicial</label>
-      <input type="password" id="mPassword" placeholder="Mínimo 6 caracteres">
+      <input type="password" id="mPassword" placeholder="Mínimo 10 caracteres">
       <div class="pw-section">⚠️ Anote esta senha — você precisará enviar ao cliente. Ele poderá alterar depois.</div>
     </div>
     <div class="field">
@@ -159,7 +159,7 @@
 
 <div class="notif" id="notif"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=" crossorigin="anonymous"></script>
 <script>
 const _URL = 'https://uybgtupjkswtkqisipom.supabase.co';
 const _KEY = 'sb_publishable__GlW2nbjJfGmYoBM27KqYg_oCZ6pjpQ';
@@ -207,8 +207,9 @@ function renderUsers(users) {
     return;
   }
 
-  const rows = users.map(u => {
-    const tools = (u.tools||[]).map(t => `<span class="tool-badge ${t}">${{pmo:'PMO',dcma:'DCMA 14',praticavel:'Praticável'}[t]||t}</span>`).join('');
+  const UUID = /^[0-9a-f-]{36}$/i;
+  const rows = users.filter(u => UUID.test(String(u.id))).map(u => {
+    const tools = (u.tools||[]).map(t => `<span class="tool-badge ${esc(t)}">${esc({pmo:'PMO',dcma:'DCMA 14',praticavel:'Praticável'}[t]||t)}</span>`).join('');
     const sc = u.status==='active'?'active':u.status==='blocked'?'blocked':'inactive';
     const sl = u.status==='active'?'Ativo':u.status==='blocked'?'Bloqueado':'Inativo';
     const tb = u.status==='active'
@@ -216,8 +217,8 @@ function renderUsers(users) {
       : `<button class="btn btn-success btn-sm" onclick="toggleStatus('${u.id}','active')">Ativar</button>`;
     return `<tr>
       <td><span class="status-dot ${sc}"></span>${sl}</td>
-      <td>${u.email||'—'}</td>
-      <td>${u.name||'—'}</td>
+      <td>${esc(u.email||'—')}</td>
+      <td>${esc(u.name||'—')}</td>
       <td><div class="tool-badges">${tools||'<span style="color:var(--muted)">Nenhuma</span>'}</div></td>
       <td>${fmtDate(u.created_at)}</td>
       <td><div style="display:flex;gap:6px">
@@ -244,7 +245,7 @@ async function saveUser() {
   ].filter(Boolean);
 
   if (!email)              { showNotif('Informe o e-mail', 'error'); return; }
-  if (!editingId && password.length < 6) { showNotif('Senha mínima 6 caracteres', 'error'); return; }
+  if (!editingId && password.length < 10) { showNotif('Senha mínima de 10 caracteres', 'error'); return; }
   if (!tools.length)       { showNotif('Selecione ao menos uma ferramenta', 'error'); return; }
 
   document.getElementById('btnSave').disabled = true;
@@ -255,36 +256,21 @@ async function saveUser() {
     if (error) showNotif('Erro: ' + error.message, 'error');
     else { showNotif('Usuário atualizado!', 'success'); closeModal(); loadUsers(); }
   } else {
-    // Guarda a sessão atual do admin antes de criar o novo usuário,
-    // pois signUp troca automaticamente a sessão ativa para a do novo usuário
-    const { data: adminSession } = await sb.auth.getSession();
+    // Criação pelo servidor (Edge Function "admin-create-user"): o cadastro
+    // público fica DESLIGADO no Supabase e só um admin consegue criar contas.
+    const { data, error } = await sb.functions.invoke('admin-create-user', {
+      body: { email, password, name, tools }
+    });
 
-    const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name } } });
-
-    if (error) {
-      showNotif('Erro ao criar: ' + error.message, 'error');
+    if (error || data?.error) {
+      let msg = data?.error || error?.message || 'falha desconhecida';
+      try { const j = await error?.context?.json?.(); if (j?.error) msg = j.error; } catch (_) {}
+      showNotif('Erro ao criar: ' + msg, 'error');
       document.getElementById('btnSave').disabled = false;
       return;
     }
 
-    // Restaura a sessão do admin (signUp logou automaticamente como o novo usuário)
-    if (adminSession?.session) {
-      await sb.auth.setSession({
-        access_token: adminSession.session.access_token,
-        refresh_token: adminSession.session.refresh_token
-      });
-    }
-
-    // Salva perfil na tabela profiles
-    const userId = data.user?.id;
-    if (userId) {
-      await sb.from('profiles').upsert({
-        id: userId, email, name, role: 'client', tools, status: 'active'
-      });
-      showNotif('✅ Usuário criado! Passe o e-mail e senha para o cliente.', 'success');
-    } else {
-      showNotif('Usuário criado — confirme o e-mail antes de ativar.', 'success');
-    }
+    showNotif('✅ Usuário criado! Passe o e-mail e a senha ao cliente por um canal seguro.', 'success');
     closeModal(); loadUsers();
   }
 
@@ -336,6 +322,10 @@ function closeModalOutside(e) { if (e.target===document.getElementById('modalOve
 async function doLogout() {
   await sb.auth.signOut();
   window.location.href = 'login.html';
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function fmtDate(d) { if (!d) return '—'; return new Date(d).toLocaleDateString('pt-BR',{day:'2-digit',month:'short',year:'numeric'}); }

@@ -1,116 +1,15 @@
-<!--
-  =====================================================================
-  BTK Engenharia — BLOCO DE AUTENTICAÇÃO
-  Cole este bloco logo após o <head> de cada ferramenta (pmo.html,
-  dcma.html, praticavel.html). Substitua URL e KEY pelos seus valores.
-  =====================================================================
--->
-
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-(function() {
-  // ----------------------------------------------------------------
-  // Configuração — mesmos valores do login.html e admin.html
-  // ----------------------------------------------------------------
-  const SUPABASE_URL      = 'https://uybgtupjkswtkqisipom.supabase.co';
-  const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV5Ymd0dXBqa3N3dGtxaXNpcG9tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIyODA2MjcsImV4cCI6MjA5Nzg1NjYyN30.9Z_mZaeArTrs6ghTZIxLaed68i6aNzgFUiF2xXB1IaU';
-  // ----------------------------------------------------------------
-
-  const isConfigured = SUPABASE_URL !== 'https://uybgtupjkswtkqisipom.supabase.co';
-  if (!isConfigured) return; // Em modo demo, não verifica sessão
-
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  window._kgSupabase = sb; // Disponível para o restante do app
-
-  // Verifica sessão ao carregar
-  sb.auth.getSession().then(async ({ data }) => {
-    if (!data.session) {
-      window.location.href = 'login.html';
-      return;
-    }
-
-    const { data: profile } = await sb
-      .from('profiles')
-      .select('status, name, tools')
-      .eq('id', data.session.user.id)
-      .single();
-
-    if (!profile || profile.status === 'blocked') {
-      await sb.auth.signOut();
-      window.location.href = 'login.html?msg=acesso_bloqueado';
-      return;
-    }
-
-    // Expõe info do usuário globalmente
-    window._kgUser = {
-      id: data.session.user.id,
-      email: data.session.user.email,
-      name: profile.name,
-      tools: profile.tools
-    };
-  });
-
-  // Ouve mudanças de sessão (logout de outra aba, token expirado)
-  sb.auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_OUT') {
-      window.location.href = 'login.html';
-    }
-  });
-})();
-</script>
-
-<!--
-  COMO USAR OS DADOS DO USUÁRIO NA FERRAMENTA:
-  
-  window._kgUser.email   → e-mail do usuário logado
-  window._kgUser.name    → nome / empresa
-  window._kgUser.tools   → array de ferramentas liberadas ex: ['pmo','dcma']
-  window._kgSupabase     → cliente Supabase para salvar dados no banco
-
-  SALVAR DADOS DO PROJETO NO SUPABASE (opcional):
-  Se quiser que os dados do PMO fiquem no servidor em vez do localStorage,
-  use a tabela abaixo. Crie no SQL Editor do Supabase:
-
-  CREATE TABLE project_data (
-    id         UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    user_id    UUID REFERENCES auth.users(id) ON DELETE CASCADE,
-    tool       TEXT,          -- 'pmo', 'dcma', 'praticavel'
-    project_id TEXT,          -- ID interno do projeto no app
-    data       JSONB,         -- conteúdo serializado (tarefas, avanços...)
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-  );
-
-  ALTER TABLE project_data ENABLE ROW LEVEL SECURITY;
-  CREATE POLICY "Usuário acessa próprios dados"
-    ON project_data FOR ALL
-    USING (auth.uid() = user_id);
-  
-  Para salvar:
-  await window._kgSupabase.from('project_data').upsert({
-    user_id: window._kgUser.id,
-    tool: 'pmo',
-    project_id: 'fmt-001',
-    data: { tasks: [...], progress: {...} },
-    updated_at: new Date().toISOString()
-  }, { onConflict: 'user_id,tool,project_id' });
-
-  Para carregar:
-  const { data } = await window._kgSupabase
-    .from('project_data')
-    .select('data')
-    .eq('user_id', window._kgUser.id)
-    .eq('tool', 'pmo')
-    .eq('project_id', 'fmt-001')
-    .single();
--->
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
+<!-- BENENG PLATAFORMA - verificacao de acesso (ver auth.js) -->
+<style>html.auth-pending body{visibility:hidden}</style>
+<script>if(location.protocol!=='file:')document.documentElement.classList.add('auth-pending')</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=" crossorigin="anonymous"></script>
+<script src="auth.js" data-tool="dcma"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Auditor DCMA 14 Pontos – KG Consultoria</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha256-zAFRMKqFIefwiPiImOupSczcv7ON8L0Sm0S3Jzw6b0E=" crossorigin="anonymous"></script>
 <style>
 /* ══════════════════════════════════════════
    TOKENS
@@ -697,9 +596,19 @@ body { font-family: 'Segoe UI', system-ui, Arial, sans-serif; background: var(--
 // ══════════════════════════════════════════
 //  STORAGE
 // ══════════════════════════════════════════
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const STORE_KEY = 'dcma_v4_projects';
 function loadProjects() { try { return JSON.parse(localStorage.getItem(STORE_KEY))||{}; } catch(e){return{};} }
-function saveProjects(d) { localStorage.setItem(STORE_KEY,JSON.stringify(d)); }
+function saveProjects(d) {
+  try { localStorage.setItem(STORE_KEY,JSON.stringify(d)); return true; }
+  catch(e){
+    if(e && (e.name==='QuotaExceededError' || e.name==='NS_ERROR_DOM_QUOTA_REACHED' || e.code===22 || e.code===1014)){
+      alert('Memória do navegador cheia — a revisão NÃO foi salva. Exclua revisões antigas ou exporte o projeto.');
+      return false;
+    }
+    throw e;
+  }
+}
 
 // ══════════════════════════════════════════
 //  GLOBALS
@@ -747,12 +656,12 @@ function renderProjList(){
     li.className='proj-item'+(name===CURRENT_PROJ?' selected':'');
     li.innerHTML=`
       <div class="proj-item-left">
-        <div class="proj-name">${name}</div>
-        <div class="proj-meta">${revs.length} revisão(ões) · Última: ${last?last.date:'—'}</div>
+        <div class="proj-name">${esc(name)}</div>
+        <div class="proj-meta">${esc(revs.length)} revisão(ões) · Última: ${esc(last?last.date:'—')}</div>
       </div>
       <div style="display:flex;align-items:center;flex-shrink:0">
-        <span class="proj-score-badge ${riskCls}">${sc!==null?sc:'—'}</span>
-        <button class="proj-del" onclick="deleteProject(event,'${name}')">✕</button>
+        <span class="proj-score-badge ${riskCls}">${esc(sc!==null?sc:'—')}</span>
+        <button class="proj-del" data-v="${esc(name)}" onclick="deleteProject(event,this.dataset.v)">✕</button>
       </div>`;
     li.onclick=e=>{ if(e.target.classList.contains('proj-del'))return; selectProject(name); };
     list.appendChild(li);
@@ -803,24 +712,24 @@ function renderHistory(projName){
     const prev=i>0?revs[i-1]:null;
     const diff=prev!==null?rev.score-prev.score:null;
     const diffHtml=diff===null?'<span class="diff-eq">—</span>'
-      :diff>0?`<span class="diff-up">▲ +${diff}</span>`
-      :diff<0?`<span class="diff-down">▼ ${diff}</span>`
+      :diff>0?`<span class="diff-up">▲ +${esc(diff)}</span>`
+      :diff<0?`<span class="diff-down">▼ ${esc(diff)}</span>`
       :'<span class="diff-eq">= 0</span>';
     const sc=rev.score;
     const rCls=sc>=70?'score-low':sc>=50?'score-mid':'score-high';
     const tr=document.createElement('tr');
     tr.innerHTML=`
       <td>${i+1}</td>
-      <td><b>${rev.label||('Rev.'+String(i+1).padStart(2,'0'))}</b></td>
-      <td style="font-size:.74rem;color:var(--text-muted)">${rev.fileName}</td>
-      <td>${rev.date}</td>
-      <td>${rev.statusDate||'—'}</td>
-      <td>${rev.actCount}</td>
-      <td><span class="proj-score-badge ${rCls}">${sc}</span></td>
+      <td><b>${esc(rev.label||('Rev.'+String(i+1).padStart(2,'0')))}</b></td>
+      <td style="font-size:.74rem;color:var(--text-muted)">${esc(rev.fileName)}</td>
+      <td>${esc(rev.date)}</td>
+      <td>${esc(rev.statusDate||'—')}</td>
+      <td>${esc(rev.actCount)}</td>
+      <td><span class="proj-score-badge ${rCls}">${esc(sc)}</span></td>
       <td>${diffHtml}</td>
       <td>
-        <button class="hist-open" onclick="openRevision('${projName}',${i})">Abrir</button>
-        <button class="hist-del"  onclick="deleteRevision('${projName}',${i})">✕</button>
+        <button class="hist-open" data-v="${esc(projName)}" onclick="openRevision(this.dataset.v,${Number(i)})">Abrir</button>
+        <button class="hist-del"  data-v="${esc(projName)}" onclick="deleteRevision(this.dataset.v,${Number(i)})">✕</button>
       </td>`;
     tbody.appendChild(tr);
   });
@@ -1142,7 +1051,7 @@ function renderReport(revLabel,revDate,prevRev){
   // top causes
   const failed=REPORT.criteria.filter(c=>!c.isNA&&!c.pass).sort((a,b)=>(b.maxPts-b.pts)-(a.maxPts-a.pts));
   const causesEl=document.getElementById('top-causes');
-  causesEl.innerHTML=failed.slice(0,5).map((c,i)=>`<li>${i+1}. <b>${c.name}</b> – perdeu <span>${c.maxPts-c.pts} ptos</span> (${c.foundPct}% de violação)`).join('');
+  causesEl.innerHTML=failed.slice(0,5).map((c,i)=>`<li>${i+1}. <b>${esc(c.name)}</b> – perdeu <span>${esc(c.maxPts-c.pts)} ptos</span> (${esc(c.foundPct)}% de violação)`).join('');
   if(!causesEl.innerHTML)causesEl.innerHTML='<li>Nenhum critério reprovado. Excelente cronograma!</li>';
 
   // action plan
@@ -1150,10 +1059,10 @@ function renderReport(revLabel,revDate,prevRev){
   const actions=[];
   REPORT.criteria.forEach(c=>{if(!c.isNA&&!c.pass){const diff=c.maxPts-c.pts;actions.push({pri:diff>=6?'alta':diff>=3?'media':'baixa',name:c.name,fix:c.fix});}});
   actions.sort((a,b)=>({'alta':0,'media':1,'baixa':2}[a.pri]-{'alta':0,'media':1,'baixa':2}[b.pri]));
-  ag.innerHTML=actions.map(a=>`<div class="action-item ${a.pri}"><div class="pri">Prioridade ${a.pri.toUpperCase()}</div><b>${a.name}</b><p>${a.fix}</p></div>`).join('')||'<p style="color:var(--text-muted)">Nenhuma ação necessária.</p>';
+  ag.innerHTML=actions.map(a=>`<div class="action-item ${esc(a.pri)}"><div class="pri">Prioridade ${esc(a.pri.toUpperCase())}</div><b>${esc(a.name)}</b><p>${esc(a.fix)}</p></div>`).join('')||'<p style="color:var(--text-muted)">Nenhuma ação necessária.</p>';
 
   // index nav
-  document.getElementById('index-nav').innerHTML=REPORT.criteria.map(c=>`<a href="#crit-${c.id}">${c.name.split('(')[0].trim()}</a>`).join('');
+  document.getElementById('index-nav').innerHTML=REPORT.criteria.map(c=>`<a href="#crit-${esc(c.id)}">${esc(String(c.name??'').split('(')[0].trim())}</a>`).join('');
 
   // criteria cards
   const grid=document.getElementById('criteria-grid');
@@ -1165,7 +1074,7 @@ function renderReport(revLabel,revDate,prevRev){
     const foundStr=c.isMedian?`Média: ${c.found} vínculos/atividade`:`${c.found} atividades (${c.foundPct!==null?c.foundPct+'%':''})`;
     const card=document.createElement('div');
     card.className=`crit-card ${cls}`;card.id=`crit-${c.id}`;
-    card.innerHTML=`<div class="crit-card-header"><span class="crit-name">● ${c.name}</span><span class="crit-status">${stLbl}</span></div><div class="crit-body"><div class="row"><span>Encontrado</span><span>${foundStr}</span></div><div class="row"><span>Limite / Meta</span><span>${c.limit}</span></div><div class="row"><span>Impacto</span><span></span></div><p style="font-size:.8rem;margin:.3rem 0">${c.impact}</p><div class="row"><span>Como corrigir</span><span></span></div><p style="font-size:.8rem;margin:.3rem 0">${c.fix}</p></div><div class="score-pts">${ptsLbl}</div>`;
+    card.innerHTML=`<div class="crit-card-header"><span class="crit-name">● ${esc(c.name)}</span><span class="crit-status">${stLbl}</span></div><div class="crit-body"><div class="row"><span>Encontrado</span><span>${esc(foundStr)}</span></div><div class="row"><span>Limite / Meta</span><span>${esc(c.limit)}</span></div><div class="row"><span>Impacto</span><span></span></div><p style="font-size:.8rem;margin:.3rem 0">${esc(c.impact)}</p><div class="row"><span>Como corrigir</span><span></span></div><p style="font-size:.8rem;margin:.3rem 0">${esc(c.fix)}</p></div><div class="score-pts">${esc(ptsLbl)}</div>`;
     grid.appendChild(card);
   });
 
@@ -1179,7 +1088,7 @@ function renderReport(revLabel,revDate,prevRev){
   REPORT.criteria.forEach(c=>{
     if(!c.rows||!c.rows.length)return;
     const wrap=document.createElement('div');wrap.className='annex-section';wrap.style.marginBottom='1rem';
-    wrap.innerHTML=`<div class="annex-header" onclick="toggleAnnex(this)">${c.name} (N=${c.rows.length})<span class="toggle-icon">▼</span></div><div class="annex-body" id="annex-${c.id}"><table><thead><tr><th>ID</th><th>Nome</th><th>Status</th><th>Evidência/Valor</th></tr></thead><tbody>${c.rows.map(r=>`<tr><td>${r.id}</td><td>${r.name}</td><td>${r.status}</td><td class="ev">${r.ev}</td></tr>`).join('')}</tbody></table></div>`;
+    wrap.innerHTML=`<div class="annex-header" onclick="toggleAnnex(this)">${esc(c.name)} (N=${esc(c.rows.length)})<span class="toggle-icon">▼</span></div><div class="annex-body" id="annex-${esc(c.id)}"><table><thead><tr><th>ID</th><th>Nome</th><th>Status</th><th>Evidência/Valor</th></tr></thead><tbody>${c.rows.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td class="ev">${esc(r.ev)}</td></tr>`).join('')}</tbody></table></div>`;
     ann.appendChild(wrap);
   });
 
@@ -1423,7 +1332,7 @@ function buildPatterns(suggestions, acts) {
     });
     const topTarget = Object.entries(targets).sort((a,b)=>b[1]-a[1])[0];
     const desc = topTarget && topTarget[1] >= 2
-      ? `${ids.length} atividades sem sucessor convergem para o mesmo alvo provável: <b>${topTarget[0]}</b>. Vinculá-las em bloco via FS reduz o esforço de correção.`
+      ? `${ids.length} atividades sem sucessor convergem para o mesmo alvo provável: <b>${esc(topTarget[0])}</b>. Vinculá-las em bloco via FS reduz o esforço de correção.`
       : `${ids.length} atividades sem sucessor. Verificar se existe um marco de conclusão de fase adequado para receber todas.`;
     patterns.push({ title:`Open Finish — ${ids.length} atividades`, ids, action: topTarget ? `Vincular todas → ${topTarget[0]}  FS` : 'Criar marco de conclusão e vincular todas  FS', desc });
   }
@@ -1488,17 +1397,17 @@ function renderSuggestions(suggestions, acts) {
     wrap.className = 'sug-section';
     const confIcon = { alta:'🔴', media:'🟡', baixa:'🔵' };
     const tbody = rows.map(r => {
-      const cmds = r.cmd.split('\n').map(l => `<div class="sug-cmd">${l.trim()}</div>`).join('');
+      const cmds = r.cmd.split('\n').map(l => `<div class="sug-cmd">${esc(l.trim())}</div>`).join('');
       return `<tr>
-        <td><span class="sug-act-id">${r.actId}</span><div style="font-size:.73rem;color:var(--text-muted);margin-top:1px">${r.actName ? r.actName.slice(0,45) : ''}</div></td>
-        <td>${cmds}<div class="sug-reason">${r.reason}</div></td>
-        <td><span class="sug-conf conf-${r.conf}">${confIcon[r.conf]||''} ${r.conf.charAt(0).toUpperCase()+r.conf.slice(1)}</span></td>
+        <td><span class="sug-act-id">${esc(r.actId)}</span><div style="font-size:.73rem;color:var(--text-muted);margin-top:1px">${esc(r.actName ? String(r.actName).slice(0,45) : '')}</div></td>
+        <td>${cmds}<div class="sug-reason">${esc(r.reason)}</div></td>
+        <td><span class="sug-conf conf-${esc(r.conf)}">${confIcon[r.conf]||''} ${esc(r.conf.charAt(0).toUpperCase()+r.conf.slice(1))}</span></td>
       </tr>`;
     }).join('');
 
     wrap.innerHTML = `
       <div class="sug-header" onclick="toggleSug(this)">
-        ${crit} <span style="font-size:.75rem;color:var(--text-muted);font-weight:400">${rows.length} atividade(s)</span>
+        ${esc(crit)} <span style="font-size:.75rem;color:var(--text-muted);font-weight:400">${esc(rows.length)} atividade(s)</span>
         <span class="toggle-icon">▼</span>
       </div>
       <div class="sug-body">
@@ -1522,16 +1431,16 @@ function renderSuggestions(suggestions, acts) {
   patterns.forEach(p => {
     const card = document.createElement('div');
     card.className = 'pattern-card';
-    const idHtml = p.ids.slice(0,20).map(id=>`<span class="pattern-id">${id}</span>`).join('') + (p.ids.length>20?`<span class="pattern-id">+${p.ids.length-20}</span>`:'');
+    const idHtml = p.ids.slice(0,20).map(id=>`<span class="pattern-id">${esc(id)}</span>`).join('') + (p.ids.length>20?`<span class="pattern-id">+${p.ids.length-20}</span>`:'');
     card.innerHTML = `
       <div class="pattern-card-head">
-        <span>${p.title}</span>
+        <span>${esc(p.title)}</span>
         <span class="pc-count">${p.ids.length} atividades</span>
       </div>
       <div class="pattern-card-body">
         <p>${p.desc}</p>
         <div class="pattern-ids">${idHtml}</div>
-        <div class="pattern-action">→ ${p.action}</div>
+        <div class="pattern-action">→ ${esc(p.action)}</div>
       </div>`;
     grid.appendChild(card);
   });

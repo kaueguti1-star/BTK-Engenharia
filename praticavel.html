@@ -1,117 +1,17 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <!--
-  =====================================================================
-  KG PLATAFORMA — BLOCO DE AUTENTICAÇÃO
-  Cole este bloco logo após o <head> de cada ferramenta (pmo.html,
-  dcma.html, praticavel.html). Substitua URL e KEY pelos seus valores.
-  =====================================================================
--->
-
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-(function() {
-  // ----------------------------------------------------------------
-  // Configuração — mesmos valores do login.html e admin.html
-  // ----------------------------------------------------------------
-  const SUPABASE_URL      = 'https://uybgtupjkswtkqisipom.supabase.co';
-  const SUPABASE_ANON_KEY = 'sb_publishable__GlW2nbjJfGmYoBM27KqYg_oCZ6pjpQ';
-  // ----------------------------------------------------------------
-
-  const isConfigured = SUPABASE_URL !== 'COLE_SUA_URL_AQUI' && SUPABASE_URL.startsWith('https://');
-  if (!isConfigured) return; // Em modo demo, não verifica sessão
-
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  window._kgSupabase = sb; // Disponível para o restante do app
-
-  // Verifica sessão ao carregar
-  sb.auth.getSession().then(async ({ data }) => {
-    if (!data.session) {
-      window.location.href = 'login.html';
-      return;
-    }
-
-    const { data: profile } = await sb
-      .from('profiles')
-      .select('status, name, tools')
-      .eq('id', data.session.user.id)
-      .single();
-
-    if (!profile || profile.status === 'blocked') {
-      await sb.auth.signOut();
-      window.location.href = 'login.html?msg=acesso_bloqueado';
-      return;
-    }
-
-    // Expõe info do usuário globalmente
-    window._kgUser = {
-      id: data.session.user.id,
-      email: data.session.user.email,
-      name: profile.name,
-      tools: profile.tools
-    };
-  });
-
-  // Ouve mudanças de sessão (logout de outra aba, token expirado)
-  sb.auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_OUT') {
-      window.location.href = 'login.html';
-    }
-  });
-})();
-</script>
-
-<!--
-  COMO USAR OS DADOS DO USUÁRIO NA FERRAMENTA:
-  
-  window._kgUser.email   → e-mail do usuário logado
-  window._kgUser.name    → nome / empresa
-  window._kgUser.tools   → array de ferramentas liberadas ex: ['pmo','dcma']
-  window._kgSupabase     → cliente Supabase para salvar dados no banco
-
-  SALVAR DADOS DO PROJETO NO SUPABASE (opcional):
-  Se quiser que os dados do PMO fiquem no servidor em vez do localStorage,
-  use a tabela abaixo. Crie no SQL Editor do Supabase:
-
-  CREATE TABLE project_data (
-    id         UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    user_id    UUID REFERENCES auth.users(id) ON DELETE CASCADE,
-    tool       TEXT,          -- 'pmo', 'dcma', 'praticavel'
-    project_id TEXT,          -- ID interno do projeto no app
-    data       JSONB,         -- conteúdo serializado (tarefas, avanços...)
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-  );
-
-  ALTER TABLE project_data ENABLE ROW LEVEL SECURITY;
-  CREATE POLICY "Usuário acessa próprios dados"
-    ON project_data FOR ALL
-    USING (auth.uid() = user_id);
-  
-  Para salvar:
-  await window._kgSupabase.from('project_data').upsert({
-    user_id: window._kgUser.id,
-    tool: 'pmo',
-    project_id: 'fmt-001',
-    data: { tasks: [...], progress: {...} },
-    updated_at: new Date().toISOString()
-  }, { onConflict: 'user_id,tool,project_id' });
-
-  Para carregar:
-  const { data } = await window._kgSupabase
-    .from('project_data')
-    .select('data')
-    .eq('user_id', window._kgUser.id)
-    .eq('tool', 'pmo')
-    .eq('project_id', 'fmt-001')
-    .single();
--->
+  <!-- BENENG PLATAFORMA - verificacao de acesso (ver auth.js) -->
+<style>html.auth-pending body{visibility:hidden}</style>
+<script>if(location.protocol!=='file:')document.documentElement.classList.add('auth-pending')</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=" crossorigin="anonymous"></script>
+<script src="auth.js" data-tool="praticavel"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Calculadora de Praticabilidade — KG Consultoria</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha256-dEAdc43T4D7l37O2hBIQ/ixOrYqWDEARykugt4qf2PM=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js" integrity="sha256-zQeMqekcb54GHuCjwxDW/xV8OnGx3qf0D9U4GAFyZv8=" crossorigin="anonymous"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha256-zAFRMKqFIefwiPiImOupSczcv7ON8L0Sm0S3Jzw6b0E=" crossorigin="anonymous"></script>
 <style>
   :root {
     --kg-navy: #1a1f2e;
@@ -995,10 +895,11 @@ async function searchCity(q) {
 function showDropdown(results) {
   const dd = document.getElementById('cityDropdown');
   if (!results.length) { closeDropdown(); return; }
-  dd.innerHTML = results.map(r => `
-    <div class="city-item" onclick="selectCity(${r.latitude},${r.longitude},'${escHtml(r.name)}','${escHtml(r.admin1||'')}')">
-      <div class="city-item-name">${r.name}</div>
-      <div class="city-item-sub">${r.admin1 || ''} · ${r.admin2 || ''} · Brasil</div>
+  _cityResults = results;
+  dd.innerHTML = results.map((r, i) => `
+    <div class="city-item" onclick="selectCityIdx(${i})">
+      <div class="city-item-name">${escHtml(r.name)}</div>
+      <div class="city-item-sub">${escHtml(r.admin1)} · ${escHtml(r.admin2)} · Brasil</div>
     </div>
   `).join('');
   dd.style.display = 'block';
@@ -1017,7 +918,17 @@ function selectCity(lat, lon, name, state) {
   tag.style.display = 'inline-flex';
 }
 
-function escHtml(s) { return s.replace(/'/g,"&#39;").replace(/"/g,'&quot;'); }
+// Resultados da busca de cidades (o clique usa o índice, nunca o texto)
+let _cityResults = [];
+function selectCityIdx(i) {
+  const r = _cityResults[Number(i)];
+  if (!r) return;
+  selectCity(Number(r.latitude), Number(r.longitude), String(r.name || ''), String(r.admin1 || ''));
+}
+
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 
 // ══════════════════════════════════════════════
 //  JORNADA
@@ -1332,7 +1243,7 @@ async function calcular() {
 
   } catch(err) {
     setStep('s1','error');
-    progArea.innerHTML += `<div class="alert alert-err" style="margin-top:12px;">Erro: ${err.message}</div>`;
+    progArea.innerHTML += `<div class="alert alert-err" style="margin-top:12px;">Erro: ${escHtml(err.message)}</div>`;
     console.error(err);
   } finally {
     btn.disabled = false;
@@ -1542,7 +1453,7 @@ function renderResults(d) {
 
   document.getElementById('memoContent').innerHTML = `
     <strong>Fonte de dados:</strong> Open-Meteo ERA5 Reanalysis — precipitação diária<br>
-    <strong>Localização:</strong> ${selectedCity.name} — ${selectedCity.state} · Lat ${selectedCity.lat.toFixed(4)} / Lon ${selectedCity.lon.toFixed(4)}<br>
+    <strong>Localização:</strong> ${escHtml(selectedCity.name)} — ${escHtml(selectedCity.state)} · Lat ${selectedCity.lat.toFixed(4)} / Lon ${selectedCity.lon.toFixed(4)}<br>
     <strong>Janela histórica solicitada:</strong> ${startYear}–${endYear} (${parseInt(document.getElementById('yearsBack').value)} anos)<br>
     <strong>Anos válidos utilizados:</strong> ${yearsUsed.join(', ')}<br>
     ${yearsExcluded.length ? `<strong>Anos excluídos</strong> (>1 mês com dados insuficientes): ${yearsExcluded.join(', ')}<br>` : ''}

@@ -156,7 +156,7 @@
   © 2025 Kauê Gutierres / KG Consultoria &amp; Gestão de Projetos de Infraestrutura
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha256-qGftvPsCk3Cu7HIj3WGAtWC2IfvjvGTGWE+wNp0be84=" crossorigin="anonymous"></script>
 <script>
 const SUPABASE_URL      = 'https://uybgtupjkswtkqisipom.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable__GlW2nbjJfGmYoBM27KqYg_oCZ6pjpQ';
@@ -205,9 +205,9 @@ async function initFromSupabase() {
     .eq('id', user.id)
     .single();
 
-  if (!profile || profile.status === 'blocked') {
+  if (!profile || profile.status !== 'active') {
     await sb.auth.signOut();
-    window.location.href = 'login.html?blocked=1';
+    window.location.href = 'login.html?msg=acesso_bloqueado';
     return;
   }
 
